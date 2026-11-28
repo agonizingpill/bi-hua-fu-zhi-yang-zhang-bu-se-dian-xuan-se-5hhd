@@ -4,7 +4,9 @@ from traceback import print_exc
 
 from core.queueing import QUEUE, broker
 from domain.learning import calculate
+from domain.calibration_math import calibrate
 
+JOBS = {'shade_study': calculate, 'meter_calibration': calibrate}
 pulse = Path('/tmp/compute-heartbeat')
 
 def serve():
@@ -17,7 +19,8 @@ def serve():
         job = json.loads(item)
         status = {'owner': job['owner'], 'input': job['input']}
         try:
-            status.update(status='ready', result=calculate(job['input']))
+            runner = JOBS[job['input'].get('kind', 'shade_study')]
+            status.update(status='ready', result=runner(job['input']))
         except ValueError as exc:
             status.update(status='rejected', detail=str(exc))
         except Exception:

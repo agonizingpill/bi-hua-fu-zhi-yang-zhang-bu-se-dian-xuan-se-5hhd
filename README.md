@@ -10,6 +10,8 @@
 - 干样点测色样 `dry_swatches`，字段为 `family`（色样册）、`fraction`（调色比例）、`ground_l`（底样 Lab 亮度）、`delta_e`（干样与复制参考 ΔE76）、`sample_ref`（点测凭证）、`dry_hours`（静置小时）、`witnessed`（已验真）。模型约束位于 `backend/domain/dry_swatches_model.py`，规则位于 `dry_swatches_service.py`。
 - 色差区间签认 `shade_studies`，字段为 `panel`（样张）、`revision`（连续边界版次）、`x_mm`（补色点 X）、`y_mm`（补色点 Y）、`ground_l`（样张底色亮度）、`fraction`（建议调色比例）、`mean_de`（预测 ΔE76）、`lower_de`（95% 区间下端）、`upper_de`（95% 区间上端）、`test_mae`（留出格 MAE）、`token`（拟合凭证）。模型约束位于 `backend/domain/shade_studies_model.py`，规则位于 `shade_studies_service.py`。
 - 试色位及试色回执 `patch_slots`，字段为 `panel`（样张）、`study`（签认簿）、`x_mm`（坐标 X）、`y_mm`（坐标 Y）、`site_key`（样张坐标索引）、`reader`（试色位责任人）、`delta_seen`（点测 ΔE76）、`receipt`（回执编号）、`state`（试色状态）。模型约束位于 `backend/domain/patch_slots_model.py`，规则位于 `patch_slots_service.py`。
+- 色差仪换算校准 `calibration_batches` / `calibration_chips`：同一批对照色片在新旧两台色差仪上的 Lab 配对读数，拟合新仪→旧仪的 3×4 最小二乘仿射换算。状态为待启用/已启用/淘汰/已替代，按提交序号裁决，先送审晚算完的批次不能顶掉已启用的新批；轮流留出整块（LOO）检验任一块 ΔE76 超 0.5 即淘汰不启用。
+- 试色回执验收 `meter_trials`：旧仪按自身读数对目标验收；新仪首测按当时启用的校准版本换算，无启用版本即拒收（拒收不可复样）；复样沿用首测固化的版本，不随启用版切换；同一回执重试返回已存记录，不改版本与结论。字段含原读数、换算 Lab、ΔE76 与验收结论。模型在 `backend/domain/meter_calibration_model.py`，规则在 `meter_calibration_service.py`，拟合算子在 `calibration_math.py`。
 
 团队为模拟的5 人复制室，负责干样补色和样张点位确认。
 
@@ -55,9 +57,12 @@ Compose 运行 Nginx、Python FastAPI、独立 Redis 消费进程、SQL 数据�
 | 干样点测色样 | `/dry_swatches` /dry_swatches/record-swatch，/dry_swatches/witness-swatch | `frontend/src/pages/dry_swatches.js` |
 | 色差区间签认 | `/shade_studies` /shade_studies/fit-at-point，/shade_studies/confirm-color | `frontend/src/pages/shade_studies.js` |
 | 试色位及试色回执 | `/patch_slots` /patch_slots/reserve-patch，/patch_slots/consume-patch | `frontend/src/pages/patch_slots.js` |
+| 色差仪换算校准与试色验收 | `/meter_calibration/batches`、/meter_calibration/chips、/meter_calibration/trials、/meter_calibration/workbench/{receipt}，/meter_calibration/submit、/activate、/first-trial、/resample | `frontend/src/pages/meter_calibration.js` |
 
 SQL 实体与约束在 `backend/domain` 下维护。前端使用原生 ES modules。核心算子为 GaussianProcessRegressor。两输入为色料比例与归一后的底色 L*，Matérn 3/2 核和白噪声核，固定参数和种子 1089。每五个干样按比例等顺序留一，报告验证 MAE，再用全样本搜索 41 格并以均值+0.8σ排序。区间为模型正态预测区间，负下界截到 0。
 
 所有样张都是模拟翻印件，坐标原点在左上角；此流程限定在纸面复制件。色差区间依赖固定核参数和合成数据，业务阈值用于演练。保留区为矩形，未内置扫描图像辨色或实物采集。
+
+色差仪换算为 Lab 三维仿射（含截距的最小二乘，3×4 系数），拟合与验收阈值（ΔE76 ≤ 0.5）均为演练规则。校准提交后经同一 Redis 队列与 worker 异步计算，worker 按输入 `kind` 分派 GP 拟合或校准拟合。后端单元与接口测试位于 `backend/tests`，用 SQLite 与内存队列替身运行：`python -m pytest tests`。
 
 [MIT](LICENSE)
